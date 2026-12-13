@@ -1,8 +1,9 @@
-// Package proxy trusts identity headers set by an authenticating gateway in
-// front of an app. It verifies nothing itself: the gateway has already
-// authenticated the person, and the deployment's network policy is what
-// makes the headers trustworthy. Sign-in, members and service accounts live
-// upstream, so this is an Authenticator and not a Provider.
+// Package proxy trusts the identity an authenticating gateway in front of an
+// app passes on. New reads plain headers and verifies nothing: the
+// deployment's network policy is what makes them trustworthy. NewSigned
+// verifies an assertion the gateway signs, so no network position is
+// enough to pass as someone. Sign-in, members and service accounts live
+// upstream, so these are Authenticators and not Providers.
 package proxy
 
 import (
