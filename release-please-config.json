@@ -11,6 +11,9 @@
     },
     "secret": {
       "component": "secret"
+    },
+    "usage": {
+      "component": "usage"
     }
   }
 }
