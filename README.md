@@ -9,6 +9,7 @@ Shared Go building blocks for Galaxy apps. Each module is versioned on its own.
 | --- | --- | --- |
 | [`identity`](identity) | Authentication with Keycloak, Zitadel, or a trusted gateway. | [![Go Reference](https://pkg.go.dev/badge/github.com/galaxy-io/modules/identity.svg)](https://pkg.go.dev/github.com/galaxy-io/modules/identity) [![Version](https://img.shields.io/github/v/tag/galaxy-io/modules?filter=identity/*&label=version)](https://github.com/galaxy-io/modules/tags) |
 | [`secret`](secret) | Resolves secret refs to values, scoped per tenant. | [![Go Reference](https://pkg.go.dev/badge/github.com/galaxy-io/modules/secret.svg)](https://pkg.go.dev/github.com/galaxy-io/modules/secret) [![Version](https://img.shields.io/github/v/tag/galaxy-io/modules?filter=secret/*&label=version)](https://github.com/galaxy-io/modules/tags) |
+| [`usage`](usage) | Sends an install's anonymous daily usage report. | [![Go Reference](https://pkg.go.dev/badge/github.com/galaxy-io/modules/usage.svg)](https://pkg.go.dev/github.com/galaxy-io/modules/usage) [![Version](https://img.shields.io/github/v/tag/galaxy-io/modules?filter=usage/*&label=version)](https://github.com/galaxy-io/modules/tags) |
 
 ## Install
 
