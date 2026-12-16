@@ -4,7 +4,7 @@ go 1.26.4
 
 require (
 	connectrpc.com/connect v1.21.1
-	github.com/galaxy-io/latchkey v0.4.0
+	github.com/galaxy-io/latchkey v0.5.0
 	github.com/galaxy-io/modules/identity v0.3.0
 	golang.org/x/mod v0.43.0
 	google.golang.org/protobuf v1.36.12
