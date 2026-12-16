@@ -1,5 +1,6 @@
 {
   "$schema": "https://raw.githubusercontent.com/googleapis/release-please/main/schemas/config.json",
+  "bootstrap-sha": "1d7b951c22e83ad7273ffbeadd9cb1635f8495fd",
   "bump-minor-pre-major": true,
   "initial-version": "0.1.0",
   "release-type": "go",
@@ -7,6 +8,9 @@
   "packages": {
     "identity": {
       "component": "identity"
+    },
+    "latchkey": {
+      "component": "latchkey"
     },
     "secret": {
       "component": "secret"
