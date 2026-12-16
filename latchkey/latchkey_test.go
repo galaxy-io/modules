@@ -177,7 +177,7 @@ func registration(t *testing.T) *latchkey.Registration {
 	t.Helper()
 	svc := &descriptorpb.ServiceDescriptorProto{Name: proto.String("Things"), Options: &descriptorpb.ServiceOptions{}}
 	proto.SetExtension(svc.Options, latchkeyv1.E_Kind, []*latchkeyv1.Kind{{
-		Name: "app.thing", Actions: []latchkeyv1.Action{latchkeyv1.Action_ACTION_READ}, ResourceScoped: true,
+		Name: "thing", Actions: []latchkeyv1.Action{latchkeyv1.Action_ACTION_READ}, ResourceScoped: true,
 	}})
 	opts := &descriptorpb.MethodOptions{}
 	proto.SetExtension(opts, latchkeyv1.E_Requires, []*latchkeyv1.Requirement{{Action: latchkeyv1.Action_ACTION_READ}})
