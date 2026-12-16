@@ -55,6 +55,9 @@ type Caller struct {
 	// Service names a trusted service calling on its own behalf rather than
 	// a person. A service caller has a tenant but no user row.
 	Service string
+	// Machine marks a service account, which signs in with a bearer token
+	// from GetToken. People sign in with a session.
+	Machine bool
 }
 
 // HasRole reports whether the caller holds role.
@@ -69,6 +72,29 @@ var roleKeys = map[authv1.Role]string{
 	authv1.Role_ROLE_ADMIN:   "admin",
 	authv1.Role_ROLE_CREATOR: "creator",
 	authv1.Role_ROLE_VIEWER:  "viewer",
+}
+
+// MemberKey is the grant that lets someone sign in while the roles are held
+// somewhere other than the provider. It carries no role of its own.
+const MemberKey = "member"
+
+// GrantKeys returns every key a provider stores grants under: the role keys
+// and MemberKey.
+func GrantKeys() []string { return append(RoleKeys(), MemberKey) }
+
+// Granted maps a provider's grant keys onto the port's roles, and reports
+// whether the keys let their holder sign in: any role does, and so does
+// MemberKey alone.
+func Granted(keys []string) (roles []authv1.Role, signIn bool) {
+	for _, key := range keys {
+		if role := RoleFromKey(key); role != authv1.Role_ROLE_UNSPECIFIED {
+			roles = append(roles, role)
+			signIn = true
+		} else if key == MemberKey {
+			signIn = true
+		}
+	}
+	return roles, signIn
 }
 
 // RoleKey returns the provider-facing key for role, empty when unspecified.
