@@ -87,7 +87,16 @@ func (p *Provider) Name() string { return "aws-secrets-manager" }
 type envelope struct {
 	Value []byte            `json:"value"`
 	Meta  map[string]string `json:"meta,omitempty"`
+	// Tenant owns a secret saved under a scoped ref. Read refuses the
+	// secret for any ref outside that tenant's namespace.
+	Tenant string `json:"tenant,omitempty"`
 }
+
+// owner is the tenant Read expects a saved secret's ref to be scoped to:
+// the one the provider recorded or, on a secret saved before it recorded
+// one, the "tenant" metadata filament's server stored. Empty for a secret
+// with no owner, such as an operator's env-style one.
+func (e envelope) owner() string { return cmp.Or(e.Tenant, e.Meta["tenant"]) }
 
 // name maps a ref to its Secrets Manager name. Scoped refs swap their root
 // segment for the prefix; any other ref is nested
@@ -134,6 +143,14 @@ func (p *Provider) Read(ctx context.Context, ref string) (secret.Secret, error) 
 	if env.Value == nil {
 		return secret.Secret{}, fmt.Errorf("secret/aws: read %q: not a managed envelope", ref)
 	}
+	// name maps other refs onto the same Secrets Manager secret (an unscoped
+	// ref under a prefix, or an ARN), so a tenant's secret is only returned
+	// for a ref in that tenant's namespace.
+	if want := env.owner(); want != "" {
+		if owner, scoped, err := p.scope.Owner(ref); err != nil || !scoped || owner != want {
+			return secret.Secret{}, fmt.Errorf("secret/aws: read %q: %w", ref, ErrRefMismatch)
+		}
+	}
 	return secret.Secret{Value: env.Value, Meta: env.Meta}, nil
 }
 
@@ -155,7 +172,13 @@ func (p *Provider) RotateSecret(ctx context.Context, ref string, s secret.Secret
 
 func (p *Provider) write(ctx context.Context, ref string, s secret.Secret, create bool) error {
 	name := p.name(ref)
-	raw, err := json.Marshal(envelope{Value: s.Value, Meta: s.Meta})
+	env := envelope{Value: s.Value, Meta: s.Meta}
+	if owner, scoped, err := p.scope.Owner(ref); err != nil {
+		return err
+	} else if scoped {
+		env.Tenant = owner
+	}
+	raw, err := json.Marshal(env)
 	if err != nil {
 		return fmt.Errorf("secret/aws: encode: %w", err)
 	}
@@ -189,16 +212,20 @@ func (p *Provider) write(ctx context.Context, ref string, s secret.Secret, creat
 	return nil
 }
 
+// ErrRefMismatch is returned by Read when a ref reaches a tenant's secret
+// that was saved under a different ref.
+var ErrRefMismatch = errors.New("secret/aws: ref does not match the saved secret")
+
 // ErrUnmanaged is returned by Delete for a secret the provider cannot prove
 // it manages.
 var ErrUnmanaged = errors.New("secret/aws: refusing to delete an unmanaged secret")
 
 // Delete schedules the secret at ref for deletion using Secrets Manager's
-// default recovery window; deleting a missing ref is a no-op. Refs outside
-// the managed namespace (the configured prefix, or without one, the scope)
-// return ErrUnmanaged.
+// default recovery window; deleting a missing ref is a no-op. Only scoped
+// refs are deleted; any other ref returns ErrUnmanaged, since under a prefix
+// it could name a tenant's secret.
 func (p *Provider) Delete(ctx context.Context, ref string) error {
-	if p.prefix == "" && !strings.HasPrefix(ref, p.scope.Prefix) {
+	if !strings.HasPrefix(ref, p.scope.Prefix) {
 		return fmt.Errorf("delete %q: %w", ref, ErrUnmanaged)
 	}
 	_, err := p.client.DeleteSecret(ctx, &secretsmanager.DeleteSecretInput{
