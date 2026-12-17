@@ -1,6 +1,6 @@
 {
-  "identity": "0.3.0",
+  "identity": "0.4.0",
   "secret": "0.2.1",
   "usage": "0.1.0",
-  "latchkey": "0.1.0"
+  "latchkey": "0.2.0"
 }
