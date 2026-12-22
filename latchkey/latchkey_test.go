@@ -86,7 +86,7 @@ func (f *tenants) EnsureTenant(_ context.Context, req *connect.Request[latchkeyv
 }
 
 // With Latchkey the identity provider only lets people in: every grant is
-// member, nothing is checked here, roles are not set here and a new
+// member, nothing is checked or hidden here, roles are not set here and a new
 // tenant's first admin becomes its Admin in Latchkey.
 func TestRoles(t *testing.T) {
 	f := &tenants{}
@@ -95,8 +95,8 @@ func TestRoles(t *testing.T) {
 	if r.RequireAdmin(viewer) != nil {
 		t.Error("RequireAdmin checked what the interceptor already did")
 	}
-	if r.CanManage(identity.Caller{Roles: []authv1.Role{authv1.Role_ROLE_ADMIN}}) {
-		t.Error("CanManage = true, but the UI asks CallCheckService")
+	if !r.CanManage(viewer) {
+		t.Error("CanManage = false, which hides the controls from Admins: Latchkey refuses the call instead")
 	}
 	for _, role := range []authv1.Role{authv1.Role_ROLE_UNSPECIFIED, authv1.Role_ROLE_ADMIN, authv1.Role_ROLE_VIEWER} {
 		if key, err := r.Grant(role); key != identity.MemberKey || err != nil {

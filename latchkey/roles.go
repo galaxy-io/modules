@@ -34,8 +34,11 @@ var _ identity.Roles = Roles{}
 // RequireAdmin allows everyone the interceptor let through.
 func (Roles) RequireAdmin(identity.Caller) error { return nil }
 
-// CanManage is false: the UI asks Latchkey's CallCheckService instead.
-func (Roles) CanManage(identity.Caller) bool { return false }
+// CanManage is true for everyone, as RequireAdmin allows everyone: Latchkey
+// decides who may manage, and refuses the call of someone who may not. The
+// UI shows its controls and reports that refusal. False would hide them
+// from the tenant's Admins too.
+func (Roles) CanManage(identity.Caller) bool { return true }
 
 // Grant is identity.MemberKey, whatever role was asked for.
 func (Roles) Grant(authv1.Role) (string, error) { return identity.MemberKey, nil }
