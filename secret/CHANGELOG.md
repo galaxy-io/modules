@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.3.0](https://github.com/galaxy-io/modules/compare/secret/v0.2.1...secret/v0.3.0) (2026-12-23)
+
+
+### Features
+
+* **secret:** rotate encryption keys without downtime ([#19](https://github.com/galaxy-io/modules/issues/19)) ([27e3046](https://github.com/galaxy-io/modules/commit/27e304626d3ab149b0c23c35e579102fc7db871e))
+
 ## [0.2.1](https://github.com/galaxy-io/modules/compare/secret/v0.2.0...secret/v0.2.1) (2026-12-16)
 
 
