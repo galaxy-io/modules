@@ -28,8 +28,13 @@ func KeysFromDir(dir string) (map[string][]byte, error) {
 			continue
 		}
 		// root follows the links a mounted Secret is made of, but none that
-		// leads out of dir.
-		if info, err := root.Stat(id); err != nil || !info.Mode().IsRegular() {
+		// leads out of dir. A key that cannot be inspected, such as a broken
+		// link, is an error: skipping it would leave its rows unreadable.
+		info, err := root.Stat(id)
+		if err != nil {
+			return nil, fmt.Errorf("secret/datastore: key %q: %w", id, err)
+		}
+		if !info.Mode().IsRegular() {
 			continue
 		}
 		raw, err := root.ReadFile(id)

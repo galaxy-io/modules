@@ -22,11 +22,17 @@ type rotStore struct {
 	*memStore
 	// beforeSwap runs before each Swap, to land a concurrent write.
 	beforeSwap func(r datastore.Row)
+	// maxPage caps the rows Stale returns, as a store with its own page
+	// size may, when set.
+	maxPage int
 }
 
 func newRotStore() *rotStore { return &rotStore{memStore: &memStore{rows: map[string]datastore.Row{}}} }
 
 func (s *rotStore) Stale(_ context.Context, keyID, after string, limit int) ([]datastore.Row, error) {
+	if s.maxPage > 0 {
+		limit = min(limit, s.maxPage)
+	}
 	refs := slices.Sorted(func(yield func(string) bool) {
 		for ref := range s.rows {
 			if !yield(ref) {
@@ -151,6 +157,35 @@ func TestUnknownKeyIDReadsWithWritingKey(t *testing.T) {
 	read(t, pod(t, store, "default", key(1), nil), scope.Ref("t", "x"), "v")
 }
 
+// A deployment that changed ENCRYPTION_KEY_ID without changing its key has
+// rows under the old id. They stay readable once that key only decrypts,
+// under whatever id it now has, and Reencrypt moves them.
+func TestUnmappedRowsSurviveTheSwitch(t *testing.T) {
+	store := newRotStore()
+	ref := scope.Ref("t", "x")
+	write(t, pod(t, store, "old-name", key(1), nil), ref, "v")
+	switched := pod(t, store, "k2", key(2), map[string][]byte{"default": key(1)})
+	read(t, switched, ref, "v")
+	if done, err := switched.Reencrypt(t.Context()); err != nil || done.Moved != 1 {
+		t.Fatalf("Reencrypt = %+v, %v, want 1 moved", done, err)
+	}
+	read(t, pod(t, store, "k2", key(2), nil), ref, "v")
+}
+
+// A store may return short pages; only an empty one ends the pass.
+func TestReencryptShortPages(t *testing.T) {
+	store := newRotStore()
+	store.maxPage = 50
+	old := pod(t, store, "k1", key(1), nil)
+	for n := range 150 {
+		write(t, old, scope.Ref("t", fmt.Sprintf("%03d", n)), fmt.Sprint(n))
+	}
+	p := pod(t, store, "k2", key(2), map[string][]byte{"k1": key(1)})
+	if done, err := p.Reencrypt(t.Context()); err != nil || done.Moved != 150 {
+		t.Fatalf("Reencrypt = %+v, %v, want 150 moved", done, err)
+	}
+}
+
 func TestNewRejectsBadDecryptKeys(t *testing.T) {
 	store := newRotStore()
 	for name, keys := range map[string]map[string][]byte{
@@ -256,6 +291,14 @@ func TestKeysFromDir(t *testing.T) {
 	}
 	if _, err := datastore.KeysFromDir(t.TempDir()); err == nil {
 		t.Error("an empty directory read as keys")
+	}
+
+	// A key that cannot be read is an error, not a key quietly left out.
+	if err := os.Symlink(filepath.Join("..data", "gone"), filepath.Join(dir, "k3")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := datastore.KeysFromDir(dir); err == nil || !strings.Contains(err.Error(), `"k3"`) {
+		t.Fatalf("broken key link: %v", err)
 	}
 }
 

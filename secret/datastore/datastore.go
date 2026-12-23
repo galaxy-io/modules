@@ -16,6 +16,7 @@ import (
 	"io"
 	"maps"
 	"os"
+	"slices"
 
 	"github.com/galaxy-io/modules/secret"
 )
@@ -227,19 +228,28 @@ func (p *Provider) Read(ctx context.Context, ref string) (secret.Secret, error) 
 }
 
 // open decrypts row with the key its KeyID names. A row under an id with no
-// key is tried with the writing key, as every row was before keys were
-// chosen by id, so a deployment whose ENCRYPTION_KEY_ID changed while its
-// key did not still reads.
+// key is tried with the writing key and then every other key: before keys
+// were chosen by id every row was read with the one key whatever its id, so
+// a deployment whose ENCRYPTION_KEY_ID changed while its key did not has
+// rows under an id no key has, and they must stay readable once that key
+// only decrypts. AES-GCM refuses a wrong key, so trying is safe.
 func (p *Provider) open(row Row) ([]byte, error) {
-	gcm, ok := p.keys[row.KeyID]
-	if !ok {
-		gcm = p.gcm
+	if gcm, ok := p.keys[row.KeyID]; ok {
+		return gcm.Open(nil, row.Nonce, row.Ciphertext, nil)
 	}
-	value, err := gcm.Open(nil, row.Nonce, row.Ciphertext, nil)
-	if err != nil && !ok {
-		return nil, fmt.Errorf("no key %q: %w", row.KeyID, err)
+	value, err := p.gcm.Open(nil, row.Nonce, row.Ciphertext, nil)
+	if err == nil {
+		return value, nil
 	}
-	return value, err
+	for _, id := range slices.Sorted(maps.Keys(p.keys)) {
+		if id == p.keyID {
+			continue
+		}
+		if value, err := p.keys[id].Open(nil, row.Nonce, row.Ciphertext, nil); err == nil {
+			return value, nil
+		}
+	}
+	return nil, fmt.Errorf("no key %q: %w", row.KeyID, err)
 }
 
 // Delete removes the secret at ref; deleting a missing ref is a no-op.

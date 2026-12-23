@@ -13,7 +13,8 @@ import (
 // store without it still reads and writes; it cannot retire a key.
 type Reencrypter interface {
 	// Stale returns up to limit rows whose KeyID is not keyID, ordered by
-	// ref, starting after the ref after (the start when empty).
+	// ref, starting after the ref after (the start when empty). A page may
+	// be short; only an empty one means there are no more.
 	Stale(ctx context.Context, keyID, after string, limit int) ([]Row, error)
 	// Swap replaces the row at (r.Tenant, r.Ref) with r only while its
 	// ciphertext is still old, reporting whether it did, so a write that
@@ -65,7 +66,7 @@ func (p *Provider) Reencrypt(ctx context.Context) (Reencrypted, error) {
 			}
 			after = row.Ref
 		}
-		if len(rows) < reencryptBatch {
+		if len(rows) == 0 {
 			return done, nil
 		}
 	}
