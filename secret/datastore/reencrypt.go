@@ -7,6 +7,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
+	"time"
 )
 
 // Reencrypter is the part of a Store that moves rows to the writing key. A
@@ -78,6 +80,45 @@ func (p *Provider) Reencrypt(ctx context.Context) (Reencrypted, error) {
 		}
 		if len(rows) == 0 {
 			return done, nil
+		}
+	}
+}
+
+// KeepCurrent re-encrypts at once and then every interval until ctx ends,
+// while the provider holds a decrypt-only key, that is, during a rotation;
+// with only the writing key it returns at once. It logs every pass to log,
+// or to slog's default when nil. Moving a row never undoes a newer write, so
+// every instance runs it at the same time safely, and a row an instance on
+// the previous key writes late in a rollout is moved by a later pass. Once
+// passes that started after the rollout report nothing moved and nothing
+// changed, the decrypt-only keys can be retired.
+func (p *Provider) KeepCurrent(ctx context.Context, interval time.Duration, log *slog.Logger) {
+	if log == nil {
+		log = slog.Default()
+	}
+	if len(p.keys) < 2 {
+		return
+	}
+	if _, ok := p.store.(Reencrypter); !ok {
+		log.Error("secret/datastore: cannot keep secrets on the current key", "error", ErrNoReencrypt)
+		return
+	}
+	tick := time.NewTicker(interval)
+	defer tick.Stop()
+	for {
+		done, err := p.Reencrypt(ctx)
+		switch {
+		case ctx.Err() != nil:
+			return
+		case err != nil:
+			log.Error("secret/datastore: re-encrypt failed", "key_id", p.keyID, "error", err)
+		default:
+			log.Info("secret/datastore: re-encrypted", "key_id", p.keyID, "moved", done.Moved, "changed", done.Changed)
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-tick.C:
 		}
 	}
 }
