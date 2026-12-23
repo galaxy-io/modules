@@ -12,10 +12,12 @@ import (
 // Reencrypter is the part of a Store that moves rows to the writing key. A
 // store without it still reads and writes; it cannot retire a key.
 type Reencrypter interface {
-	// Stale returns up to limit rows whose KeyID is not keyID, ordered by
-	// ref, starting after the ref after (the start when empty). A page may
-	// be short; only an empty one means there are no more.
-	Stale(ctx context.Context, keyID, after string, limit int) ([]Row, error)
+	// Rows returns up to limit rows, ordered by ref, starting after the ref
+	// after (the start when empty). A page may be short; only an empty one
+	// means there are no more. It returns every row, not only those labelled
+	// with another key: a row's label can be wrong, so only decrypting it
+	// shows which key it needs.
+	Rows(ctx context.Context, after string, limit int) ([]Row, error)
 	// Swap replaces the row at (r.Tenant, r.Ref) with r only while its
 	// ciphertext is still old, reporting whether it did, so a write that
 	// landed since the row was read is never undone.
@@ -39,9 +41,10 @@ type Reencrypted struct {
 	Changed int
 }
 
-// Reencrypt moves every row not under the writing key to it, so the keys
-// it was under can be retired once a pass moves and finds nothing. It stops
-// at the first row it cannot decrypt, whose key must not be retired.
+// Reencrypt moves every row not labelled with and encrypted under the
+// writing key to it, so every other key can be retired once a pass moves
+// nothing. It stops at the first row it cannot decrypt, whose key must not
+// be retired.
 func (p *Provider) Reencrypt(ctx context.Context) (Reencrypted, error) {
 	var done Reencrypted
 	store, ok := p.store.(Reencrypter)
@@ -50,11 +53,15 @@ func (p *Provider) Reencrypt(ctx context.Context) (Reencrypted, error) {
 	}
 	after := ""
 	for {
-		rows, err := store.Stale(ctx, p.keyID, after, reencryptBatch)
+		rows, err := store.Rows(ctx, after, reencryptBatch)
 		if err != nil {
 			return done, fmt.Errorf("secret/datastore: re-encrypt: %w", err)
 		}
 		for _, row := range rows {
+			after = row.Ref
+			if p.current(row) {
+				continue
+			}
 			moved, err := p.reencrypt(ctx, store, row)
 			if err != nil {
 				return done, err
@@ -64,12 +71,21 @@ func (p *Provider) Reencrypt(ctx context.Context) (Reencrypted, error) {
 			} else {
 				done.Changed++
 			}
-			after = row.Ref
 		}
 		if len(rows) == 0 {
 			return done, nil
 		}
 	}
+}
+
+// current reports whether row is labelled with the writing key and is
+// encrypted under it.
+func (p *Provider) current(row Row) bool {
+	if row.KeyID != p.keyID || len(row.Nonce) != p.gcm.NonceSize() {
+		return false
+	}
+	_, err := p.gcm.Open(nil, row.Nonce, row.Ciphertext, nil)
+	return err == nil
 }
 
 func (p *Provider) reencrypt(ctx context.Context, store Reencrypter, row Row) (bool, error) {

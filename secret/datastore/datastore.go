@@ -227,29 +227,31 @@ func (p *Provider) Read(ctx context.Context, ref string) (secret.Secret, error) 
 	return secret.Secret{Tenant: row.Tenant, Value: value, Meta: meta}, nil
 }
 
-// open decrypts row with the key its KeyID names. A row under an id with no
-// key is tried with the writing key and then every other key: before keys
-// were chosen by id every row was read with the one key whatever its id, so
-// a deployment whose ENCRYPTION_KEY_ID changed while its key did not has
-// rows under an id no key has, and they must stay readable once that key
-// only decrypts. AES-GCM refuses a wrong key, so trying is safe.
+// open decrypts row with the key its KeyID names, then, if that fails or
+// there is none, with the writing key and every other key. Before keys were
+// chosen by id every row was read with the one key whatever its id, so a
+// row's id may name no key or, once an id is reused, the wrong one. AES-GCM
+// refuses a wrong key, so trying is safe.
 func (p *Provider) open(row Row) ([]byte, error) {
-	if gcm, ok := p.keys[row.KeyID]; ok {
-		return gcm.Open(nil, row.Nonce, row.Ciphertext, nil)
+	if len(row.Nonce) != p.gcm.NonceSize() {
+		return nil, fmt.Errorf("nonce is %d bytes, want %d", len(row.Nonce), p.gcm.NonceSize())
 	}
-	value, err := p.gcm.Open(nil, row.Nonce, row.Ciphertext, nil)
-	if err == nil {
-		return value, nil
+	named, ok := p.keys[row.KeyID]
+	if ok {
+		if value, err := named.Open(nil, row.Nonce, row.Ciphertext, nil); err == nil {
+			return value, nil
+		}
 	}
-	for _, id := range slices.Sorted(maps.Keys(p.keys)) {
-		if id == p.keyID {
+	others := slices.DeleteFunc(slices.Sorted(maps.Keys(p.keys)), func(id string) bool { return id == p.keyID })
+	for _, id := range append([]string{p.keyID}, others...) {
+		if id == row.KeyID && ok {
 			continue
 		}
 		if value, err := p.keys[id].Open(nil, row.Nonce, row.Ciphertext, nil); err == nil {
 			return value, nil
 		}
 	}
-	return nil, fmt.Errorf("no key %q: %w", row.KeyID, err)
+	return nil, fmt.Errorf("no key %q decrypts it", row.KeyID)
 }
 
 // Delete removes the secret at ref; deleting a missing ref is a no-op.

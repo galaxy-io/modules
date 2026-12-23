@@ -29,7 +29,7 @@ type rotStore struct {
 
 func newRotStore() *rotStore { return &rotStore{memStore: &memStore{rows: map[string]datastore.Row{}}} }
 
-func (s *rotStore) Stale(_ context.Context, keyID, after string, limit int) ([]datastore.Row, error) {
+func (s *rotStore) Rows(_ context.Context, after string, limit int) ([]datastore.Row, error) {
 	if s.maxPage > 0 {
 		limit = min(limit, s.maxPage)
 	}
@@ -42,8 +42,8 @@ func (s *rotStore) Stale(_ context.Context, keyID, after string, limit int) ([]d
 	})
 	var out []datastore.Row
 	for _, ref := range refs {
-		if r := s.rows[ref]; ref > after && r.KeyID != keyID && len(out) < limit {
-			out = append(out, r)
+		if ref > after && len(out) < limit {
+			out = append(out, s.rows[ref])
 		}
 	}
 	return out, nil
@@ -170,6 +170,48 @@ func TestUnmappedRowsSurviveTheSwitch(t *testing.T) {
 		t.Fatalf("Reencrypt = %+v, %v, want 1 moved", done, err)
 	}
 	read(t, pod(t, store, "k2", key(2), nil), ref, "v")
+}
+
+// A deployment that renamed its key's id from default to k1 still has rows
+// labelled default. If default is later given to a new key, those rows are
+// labelled with the writing key's id but encrypted under k1. They must stay
+// readable, and Reencrypt must move them, or retiring k1 after a clean pass
+// would lose them.
+func TestReusedKeyIDIsMoved(t *testing.T) {
+	store := newRotStore()
+	dormant, renamed := scope.Ref("t", "dormant"), scope.Ref("t", "renamed")
+	write(t, pod(t, store, "default", key(1), nil), dormant, "old")
+	write(t, pod(t, store, "k1", key(1), nil), renamed, "new")
+
+	p := pod(t, store, "default", key(2), map[string][]byte{"k1": key(1)})
+	read(t, p, dormant, "old")
+	if done, err := p.Reencrypt(t.Context()); err != nil || done.Moved != 2 {
+		t.Fatalf("Reencrypt = %+v, %v, want 2 moved", done, err)
+	}
+	if done, err := p.Reencrypt(t.Context()); err != nil || done != (datastore.Reencrypted{}) {
+		t.Fatalf("second pass = %+v, %v, want nothing to do", done, err)
+	}
+	retired := pod(t, store, "default", key(2), nil)
+	read(t, retired, dormant, "old")
+	read(t, retired, renamed, "new")
+}
+
+// A row whose nonce is the wrong length is an error, not a panic.
+func TestMalformedNonce(t *testing.T) {
+	store := newRotStore()
+	p := pod(t, store, "k1", key(1), nil)
+	ref := scope.Ref("t", "x")
+	write(t, p, ref, "v")
+	row := store.rows[ref]
+	row.Nonce = row.Nonce[:4]
+	store.rows[ref] = row
+	if _, err := p.Read(t.Context(), ref); err == nil || !strings.Contains(err.Error(), "nonce") {
+		t.Fatalf("Read: %v", err)
+	}
+	next := pod(t, store, "k2", key(2), map[string][]byte{"k1": key(1)})
+	if _, err := next.Reencrypt(t.Context()); err == nil || !strings.Contains(err.Error(), ref) {
+		t.Fatalf("Reencrypt: %v", err)
+	}
 }
 
 // A store may return short pages; only an empty one ends the pass.
