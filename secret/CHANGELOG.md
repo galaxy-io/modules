@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.4.0](https://github.com/galaxy-io/modules/compare/secret/v0.3.0...secret/v0.4.0) (2026-12-23)
+
+
+### Features
+
+* **secret:** keep secrets on the current key during a rotation ([#21](https://github.com/galaxy-io/modules/issues/21)) ([34dda47](https://github.com/galaxy-io/modules/commit/34dda477732a695e54e7a3d6f04ef545b350ae33))
+
 ## [0.3.0](https://github.com/galaxy-io/modules/compare/secret/v0.2.1...secret/v0.3.0) (2026-12-23)
 
 
