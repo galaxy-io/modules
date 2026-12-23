@@ -42,9 +42,13 @@ type Reencrypted struct {
 }
 
 // Reencrypt moves every row not labelled with and encrypted under the
-// writing key to it, so every other key can be retired once a pass moves
-// nothing. It stops at the first row it cannot decrypt, whose key must not
-// be retired.
+// writing key to it. It stops at the first row it cannot decrypt, whose key
+// must not be retired.
+//
+// A pass shows the other keys can be retired only when it started after
+// every instance writes with the writing key, and it moved and changed
+// nothing. An instance still on an older key can write under it during the
+// pass, including to rows the pass has already checked.
 func (p *Provider) Reencrypt(ctx context.Context) (Reencrypted, error) {
 	var done Reencrypted
 	store, ok := p.store.(Reencrypter)
