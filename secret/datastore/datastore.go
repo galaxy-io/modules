@@ -4,6 +4,7 @@
 package datastore
 
 import (
+	"cmp"
 	"context"
 	"crypto/aes"
 	"crypto/cipher"
@@ -13,6 +14,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 
 	"github.com/galaxy-io/modules/secret"
@@ -50,6 +52,9 @@ type Provider struct {
 	scope secret.Scope
 	keyID string
 	gcm   cipher.AEAD
+	// keys decrypt rows by their KeyID; keyID's is gcm.
+	keys  map[string]cipher.AEAD
+	extra map[string][]byte
 	name  string
 }
 
@@ -65,20 +70,51 @@ type Option func(*Provider)
 // backing datastore's.
 func WithName(name string) Option { return func(p *Provider) { p.name = name } }
 
-// NewFromEnv constructs a provider from ENCRYPTION_KEY (base64-encoded AES
-// key) and ENCRYPTION_KEY_ID (defaults to "default").
+// WithDecryptKeys adds keys, by id, that read rows written under them but
+// never encrypt. Rotation adds the next key here before it writes, so every
+// instance can read its rows by the time any instance writes them, and keeps
+// the previous key here until Reencrypt has moved its rows.
+func WithDecryptKeys(keys map[string][]byte) Option {
+	return func(p *Provider) {
+		if p.extra == nil {
+			p.extra = map[string][]byte{}
+		}
+		maps.Copy(p.extra, keys)
+	}
+}
+
+// NewFromEnv constructs a provider from the environment, in one of two ways:
+//
+//   - ENCRYPTION_KEY, a base64-encoded AES key, written and read under
+//     ENCRYPTION_KEY_ID (default "default").
+//   - ENCRYPTION_KEYS_DIR, a directory holding one base64-encoded AES key per
+//     file, named by its id, such as a mounted Kubernetes Secret. Every key
+//     reads; ENCRYPTION_KEY_ID (default "default") names the one that writes.
+//
+// Setting both is refused, so a key's source is never in doubt.
 func NewFromEnv(store Store, scope secret.Scope, opts ...Option) (*Provider, error) {
-	encoded := os.Getenv("ENCRYPTION_KEY")
-	if encoded == "" {
-		return nil, errors.New("secret/datastore: ENCRYPTION_KEY is required")
+	keyID := cmp.Or(os.Getenv("ENCRYPTION_KEY_ID"), "default")
+	encoded, dir := os.Getenv("ENCRYPTION_KEY"), os.Getenv("ENCRYPTION_KEYS_DIR")
+	switch {
+	case encoded != "" && dir != "":
+		return nil, errors.New("secret/datastore: set ENCRYPTION_KEY or ENCRYPTION_KEYS_DIR, not both")
+	case dir != "":
+		keys, err := KeysFromDir(dir)
+		if err != nil {
+			return nil, err
+		}
+		key, ok := keys[keyID]
+		if !ok {
+			return nil, fmt.Errorf("secret/datastore: ENCRYPTION_KEYS_DIR has no key %q, which ENCRYPTION_KEY_ID names", keyID)
+		}
+		delete(keys, keyID)
+		return New(store, scope, keyID, key, append([]Option{WithDecryptKeys(keys)}, opts...)...)
+	case encoded == "":
+		return nil, errors.New("secret/datastore: ENCRYPTION_KEY or ENCRYPTION_KEYS_DIR is required")
 	}
 	key, err := base64.StdEncoding.DecodeString(encoded)
 	if err != nil {
 		return nil, fmt.Errorf("secret/datastore: ENCRYPTION_KEY must be base64: %w", err)
-	}
-	keyID := os.Getenv("ENCRYPTION_KEY_ID")
-	if keyID == "" {
-		keyID = "default"
 	}
 	return New(store, scope, keyID, key, opts...)
 }
@@ -88,19 +124,36 @@ func New(store Store, scope secret.Scope, keyID string, key []byte, opts ...Opti
 	if err := scope.Validate(); err != nil {
 		return nil, err
 	}
-	block, err := aes.NewCipher(key)
-	if err != nil {
-		return nil, fmt.Errorf("secret/datastore: key: %w", err)
+	if keyID == "" {
+		return nil, errors.New("secret/datastore: key id is required")
 	}
-	gcm, err := cipher.NewGCM(block)
+	gcm, err := newGCM(key)
 	if err != nil {
-		return nil, fmt.Errorf("secret/datastore: gcm: %w", err)
+		return nil, fmt.Errorf("secret/datastore: key %q: %w", keyID, err)
 	}
 	p := &Provider{store: store, scope: scope, keyID: keyID, gcm: gcm, name: "datastore"}
 	for _, opt := range opts {
 		opt(p)
 	}
+	p.keys = map[string]cipher.AEAD{keyID: gcm}
+	for id, k := range p.extra {
+		if id == "" || id == keyID {
+			return nil, fmt.Errorf("secret/datastore: decrypt key id %q must be set and differ from the writing key's", id)
+		}
+		if p.keys[id], err = newGCM(k); err != nil {
+			return nil, fmt.Errorf("secret/datastore: key %q: %w", id, err)
+		}
+	}
+	p.extra = nil
 	return p, nil
+}
+
+func newGCM(key []byte) (cipher.AEAD, error) {
+	block, err := aes.NewCipher(key)
+	if err != nil {
+		return nil, err
+	}
+	return cipher.NewGCM(block)
 }
 
 // Name returns the provider identifier.
@@ -160,7 +213,7 @@ func (p *Provider) Read(ctx context.Context, ref string) (secret.Secret, error) 
 		}
 		return secret.Secret{}, fmt.Errorf("secret/datastore: read: %w", err)
 	}
-	value, err := p.gcm.Open(nil, row.Nonce, row.Ciphertext, nil)
+	value, err := p.open(row)
 	if err != nil {
 		return secret.Secret{}, fmt.Errorf("secret/datastore: decrypt %q: %w", ref, err)
 	}
@@ -171,6 +224,22 @@ func (p *Provider) Read(ctx context.Context, ref string) (secret.Secret, error) 
 		}
 	}
 	return secret.Secret{Tenant: row.Tenant, Value: value, Meta: meta}, nil
+}
+
+// open decrypts row with the key its KeyID names. A row under an id with no
+// key is tried with the writing key, as every row was before keys were
+// chosen by id, so a deployment whose ENCRYPTION_KEY_ID changed while its
+// key did not still reads.
+func (p *Provider) open(row Row) ([]byte, error) {
+	gcm, ok := p.keys[row.KeyID]
+	if !ok {
+		gcm = p.gcm
+	}
+	value, err := gcm.Open(nil, row.Nonce, row.Ciphertext, nil)
+	if err != nil && !ok {
+		return nil, fmt.Errorf("no key %q: %w", row.KeyID, err)
+	}
+	return value, err
 }
 
 // Delete removes the secret at ref; deleting a missing ref is a no-op.
